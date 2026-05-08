@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="Gram Meadows — A 16-bit retro farming RPG. Learn resource management, logistics, and market volatility.">
+    <title>Gram Meadows — Rural Market Simulator</title>
+    <link rel="stylesheet" href="./style.css">
+    <link rel="manifest" href="./manifest.json">
+</head>
+<body>
+
+<!-- ════════════════════════════════════════
+     SCREEN 1: START SCREEN
+     ════════════════════════════════════════ -->
+<div id="start-screen" class="screen active">
+    <div class="title-banner">Gram<br>Meadows</div>
+    <div class="title-sub">~ Rural Market Simulator ~</div>
+    <button id="btn-start" class="wood-btn wood-btn--gold">▶ Start Your Adventure</button>
+</div>
+
+<!-- ════════════════════════════════════════
+     SCREEN 2: MAIN HUB
+     ════════════════════════════════════════ -->
+<div id="hub-screen" class="screen">
+
+    <!-- Status Bar -->
+    <div class="status-bar">
+        <div class="stat-box">
+            <span class="stat-box__icon">💰</span>
+            <div>
+                <div class="stat-box__label">WALLET</div>
+                <div class="stat-box__value" id="ui-capital">5,000 G</div>
+            </div>
+        </div>
+        <div class="stat-box">
+            <span class="stat-box__icon" id="ui-season-icon">🌱</span>
+            <div>
+                <div class="stat-box__label">SEASON</div>
+                <div class="stat-box__value" id="ui-season">Spring</div>
+            </div>
+        </div>
+        <div class="stat-box">
+            <span class="stat-box__icon" id="ui-weather-icon">☀️</span>
+            <div>
+                <div class="stat-box__label">WEATHER</div>
+                <div class="stat-box__value" id="ui-weather">Sunny</div>
+            </div>
+        </div>
+        <div class="stat-box">
+            <span class="stat-box__icon">📅</span>
+            <div>
+                <div class="stat-box__label">TURN</div>
+                <div class="stat-box__value" id="ui-turn">1</div>
+            </div>
+        </div>
+        <div class="stat-box">
+            <span class="stat-box__icon">📦</span>
+            <div>
+                <div class="stat-box__label">STORAGE</div>
+                <div class="stat-box__value" id="ui-storage">0/1000</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Navigation Grid -->
+    <div class="nav-grid">
+        <button id="btn-shop" class="nav-btn">
+            <span class="nav-btn__icon">🏪</span>
+            Shop
+        </button>
+        <button id="btn-crops" class="nav-btn">
+            <span class="nav-btn__icon">🌾</span>
+            Crops
+        </button>
+        <button id="btn-inventory" class="nav-btn">
+            <span class="nav-btn__icon">📦</span>
+            Inventory
+        </button>
+        <button id="btn-market" class="nav-btn">
+            <span class="nav-btn__icon">🏛️</span>
+            Market
+        </button>
+    </div>
+
+    <!-- Bottom Bar -->
+    <div class="bottom-bar">
+        <button id="btn-next-turn" class="wood-btn wood-btn--gold wood-btn--sm">⏳ Next Season</button>
+        <button id="btn-reset-game" class="wood-btn wood-btn--red wood-btn--sm">🗑️ Reset</button>
+    </div>
+</div>
+
+<!-- ════════════════════════════════════════
+     MODAL: SHOP (Buy Seeds)
+     ════════════════════════════════════════ -->
+<div id="modal-shop" class="modal-overlay">
+    <div class="modal-box">
+        <div class="modal-header">
+            <span>🏪 Seed Shop</span>
+            <button class="modal-close" data-close="modal-shop">✕</button>
+        </div>
+        <div class="modal-body">
+            <div id="shop-season-note" style="font-family:var(--font-pixel);font-size:0.45rem;color:var(--wood-med);margin-bottom:12px;text-align:center;"></div>
+            <div id="shop-list"></div>
+        </div>
+    </div>
+</div>
+
+<!-- ════════════════════════════════════════
+     MODAL: CROPS (Process Goods)
+     ════════════════════════════════════════ -->
+<div id="modal-crops" class="modal-overlay">
+    <div class="modal-box">
+        <div class="modal-header">
+            <span>🌾 Crop Processing</span>
+            <button class="modal-close" data-close="modal-crops">✕</button>
+        </div>
+        <div class="modal-body">
+            <p style="font-family:var(--font-pixel);font-size:0.45rem;color:var(--wood-med);margin-bottom:12px;">Convert Tomatoes into Tomato Puree (Cost: 500G, Yield: 60%)</p>
+            <div class="qty-row">
+                <input id="process-qty" type="number" class="pixel-input" value="50" min="1" placeholder="Qty">
+                <button id="btn-process" class="wood-btn wood-btn--sm">⚙️ Process</button>
+            </div>
+            <div id="process-info" style="font-family:var(--font-retro);font-size:1rem;color:var(--wood-med);margin-top:10px;"></div>
+        </div>
+    </div>
+</div>
+
+<!-- ════════════════════════════════════════
+     MODAL: INVENTORY
+     ════════════════════════════════════════ -->
+<div id="modal-inventory" class="modal-overlay">
+    <div class="modal-box">
+        <div class="modal-header">
+            <span>📦 Warehouse</span>
+            <button class="modal-close" data-close="modal-inventory">✕</button>
+        </div>
+        <div class="modal-body">
+            <div id="inv-list"></div>
+            <div class="storage-wrap">
+                <div class="storage-label">
+                    <span>Capacity</span>
+                    <span id="ui-storage-label">0 / 1000 kg</span>
+                </div>
+                <div class="storage-track">
+                    <div class="storage-fill" id="ui-storage-fill" style="width:0%"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- ════════════════════════════════════════
+     MODAL: MARKET (Sell / Transport)
+     ════════════════════════════════════════ -->
+<div id="modal-market" class="modal-overlay">
+    <div class="modal-box">
+        <div class="modal-header">
+            <span>🏛️ Market Board</span>
+            <button class="modal-close" data-close="modal-market">✕</button>
+        </div>
+        <div class="modal-body">
+            <div id="market-prices"></div>
+
+            <!-- Sell Section -->
+            <div class="action-section">
+                <div class="action-section__title">💵 Sell Produce</div>
+                <div class="qty-row">
+                    <select id="sell-crop-select" class="pixel-select"></select>
+                    <input id="sell-qty" type="number" class="pixel-input" value="10" min="1">
+                    <button id="btn-sell" class="wood-btn wood-btn--sm" style="background:linear-gradient(180deg,#6cc644,#4a8c2a,#2d5a18);color:#fff;text-shadow:1px 1px 0 rgba(0,0,0,.3)">Sell</button>
+                </div>
+            </div>
+
+            <!-- Transport Section -->
+            <div class="action-section">
+                <div class="action-section__title">🚚 Transport to City</div>
+                <div class="qty-row" style="flex-wrap:wrap;">
+                    <select id="transport-crop-select" class="pixel-select"></select>
+                    <input id="transport-qty" type="number" class="pixel-input" value="20" min="1" placeholder="Qty">
+                </div>
+                <div class="qty-row" style="margin-top:8px;flex-wrap:wrap;">
+                    <input id="transport-distance" type="number" class="pixel-input" value="50" min="1" placeholder="km" style="width:70px">
+                    <select id="transport-mode" class="pixel-select">
+                        <option value="bullock_cart">🐂 Bullock Cart</option>
+                        <option value="tractor">🚜 Tractor</option>
+                        <option value="truck">🚛 Truck</option>
+                    </select>
+                    <button id="btn-transport" class="wood-btn wood-btn--blue wood-btn--sm">Ship</button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- ════════════════════════════════════════
+     MODAL: RANDOM EVENT
+     ════════════════════════════════════════ -->
+<div id="modal-event" class="modal-overlay event-modal">
+    <div class="modal-box">
+        <div class="modal-header"><span>⚡ Event!</span></div>
+        <div class="modal-body" style="text-align:center;">
+            <div class="event-icon" id="event-icon">🌪️</div>
+            <div class="event-text" id="event-text">A storm is brewing...</div>
+            <div class="event-actions" id="event-actions"></div>
+        </div>
+    </div>
+</div>
+
+<!-- ════════════════════════════════════════
+     NUDGE BANNER
+     ════════════════════════════════════════ -->
+<div class="nudge-banner" id="nudge-banner">
+    <span class="nudge-banner__icon">📜</span>
+    <span class="nudge-banner__text" id="nudge-text">Tip: Buy seeds in the right season!</span>
+    <button class="nudge-banner__close" id="nudge-close">✕</button>
+</div>
+
+<!-- ════════════════════════════════════════
+     APPLICATION SCRIPT
+     ════════════════════════════════════════ -->
+<script type="module" src="../src/app.js"></script>
+
+</body>
+</html>

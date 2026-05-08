@@ -13,8 +13,9 @@
  * GitHub-ready version
  ************************************************************/
 
-import { gameState } from '../state.js';
+import { gameState, processedCatalog } from '../state.js';
 import { saveGame } from '../utils/storage.js';
+import { logAction } from '../utils/telemetry.js';
 import {
     buySeeds as economyBuySeeds,
     sellCrop,
@@ -23,6 +24,9 @@ import {
     getOrCreateInventoryItem,
     getCurrentStorageLoad
 } from './economy.js';
+import { sellToMarket, getChannelPrice, getMarketOptions } from '../engine/marketEngine.js';
+import { makeCounterOffer } from '../engine/negotiationEngine.js';
+import { getContextualNudges } from '../engine/nudgeEngine.js';
 
 /************************************************************
  * CONFIG
@@ -54,28 +58,6 @@ const GAME_CONFIG = {
 };
 
 /************************************************************
- * TELEMETRY LOGGER
- ************************************************************/
-
-function logAction(actionType, data) {
-
-    if (
-        gameState.telemetry.length >=
-        GAME_CONFIG.MAX_TELEMETRY
-    ) {
-        gameState.telemetry.shift();
-    }
-
-    gameState.telemetry.push({
-        actionType,
-        data,
-        timestamp: Date.now()
-    });
-
-    console.log(`[LOG] ${actionType}`, data);
-}
-
-/************************************************************
  * HELPER FUNCTIONS
  ************************************************************/
 
@@ -100,7 +82,7 @@ function getTotalInventory() {
 }
 
 /************************************************************
- * STEP 1 — VALIDATION ENGINE
+ * STEP 1 - VALIDATION ENGINE
  ************************************************************/
 
 /**
@@ -125,7 +107,11 @@ export function canPerform(
     }
 
     // Capital check
-    if (cost > gameState.economy.capital) {
+    if (
+        typeof cost !== 'number' ||
+        !Number.isFinite(cost) ||
+        cost > gameState.economy.capital
+    ) {
 
         return {
             success: false,
@@ -154,7 +140,7 @@ export function canPerform(
 }
 
 /************************************************************
- * STEP 2 — BUY SEEDS / CROPS
+ * STEP 2 - BUY SEEDS / CROPS
  ************************************************************/
 
 /**
@@ -181,6 +167,7 @@ export function buySeeds(
         quantity
     });
 
+    getContextualNudges();
     saveGame();
 
     return `
@@ -189,8 +176,12 @@ successfully.
 `;
 }
 
+export function sowCrop(cropId, quantity) {
+    return buySeeds(cropId, quantity);
+}
+
 /************************************************************
- * STEP 2 — SELL PRODUCE
+ * STEP 2 - SELL PRODUCE
  ************************************************************/
 
 /**
@@ -227,6 +218,7 @@ export function sellProduce(
         quantity
     });
 
+    getContextualNudges();
     saveGame();
 
     return `
@@ -235,8 +227,34 @@ successfully.
 `;
 }
 
+export function sellLocally(cropId, quantity) {
+    return sellByChannel(cropId, quantity, 'local');
+}
+
+export function sellToMiddleman(cropId, quantity) {
+    return sellByChannel(cropId, quantity, 'middleman');
+}
+
+export function collectiveSale(cropId, quantity) {
+    return sellByChannel(cropId, quantity, 'shg');
+}
+
+export function sellByChannel(cropId, quantity, channel = 'local') {
+    const success = sellToMarket(cropId, quantity, channel);
+
+    if (!success) {
+        return 'Sale failed.';
+    }
+
+    getContextualNudges();
+    saveGame();
+
+    const price = getChannelPrice(cropId, channel);
+    return `Sold ${quantity}kg of ${cropId} through ${channel} at ${price}/kg.`;
+}
+
 /************************************************************
- * STEP 3 — TRANSPORT SYSTEM
+ * STEP 3 - TRANSPORT SYSTEM
  ************************************************************/
 
 /**
@@ -260,6 +278,14 @@ export function transportGoods(
         return validation.message;
     }
 
+    if (
+        typeof distance !== 'number' ||
+        !Number.isFinite(distance) ||
+        distance <= 0
+    ) {
+        return 'Invalid transport distance.';
+    }
+
     const vehicle =
         GAME_CONFIG.TRANSPORT_MODES[
             transportType
@@ -273,35 +299,9 @@ export function transportGoods(
     const transportCost =
         distance *
         vehicle.costPerKm *
-        (quantity / 10);
+        (quantity / 10) *
+        gameState.economy.transportCostMultiplier;
 
-    // Capital validation
-    if (
-        transportCost >
-        gameState.economy.capital
-    ) {
-
-        return 'Not enough capital for transport.';
-    }
-
-    // Spoilage during transport
-    const spoilageLoss =
-        Math.floor(
-            quantity *
-            vehicle.spoilageRisk
-        );
-
-    // Remove spoiled amount only
-    const crop =
-        getCrop(cropId);
-
-    if (!crop || crop.qty < spoilageLoss) {
-        return 'Transport inventory update failed.';
-    }
-
-    crop.qty -= spoilageLoss;
-
-    // Deduct transport cost
     const capitalUpdated =
         processTransaction(
             -transportCost,
@@ -313,8 +313,49 @@ export function transportGoods(
         return 'Transport payment failed.';
     }
 
+    // Spoilage during transport
+    const spoilageLoss =
+        Math.floor(
+            quantity *
+            vehicle.spoilageRisk
+        );
+
+    const crop =
+        getCrop(cropId);
+
+    if (!crop || crop.qty < quantity) {
+        return 'Transport inventory update failed.';
+    }
+
+    crop.qty -= quantity;
+
     const deliveredQuantity =
         quantity - spoilageLoss;
+
+    const cityPrice =
+        getChannelPrice(cropId, 'city');
+
+    if (
+        typeof cityPrice !== 'number' ||
+        !Number.isFinite(cityPrice)
+    ) {
+        return 'City market price not found.';
+    }
+
+    const cityRevenue =
+        cityPrice *
+        deliveredQuantity;
+
+    const revenueUpdated =
+        processTransaction(
+            cityRevenue,
+            'CITY_MARKET_REVENUE',
+            `City sale after transporting ${deliveredQuantity}kg of ${cropId}`
+        );
+
+    if (!revenueUpdated) {
+        return 'City sale payout failed.';
+    }
 
     logAction('TRANSPORT_GOODS', {
         cropId,
@@ -323,9 +364,13 @@ export function transportGoods(
         spoilageLoss,
         distance,
         transportType,
-        transportCost
+        transportCost,
+        cityPrice,
+        cityRevenue,
+        finalProfit: cityRevenue - transportCost
     });
 
+    getContextualNudges();
     saveGame();
 
     return `
@@ -338,12 +383,22 @@ Spoilage Loss:
 ${spoilageLoss}kg
 
 Transport Cost:
-₹${transportCost}
+${Math.round(transportCost)}
+
+City Revenue:
+${Math.round(cityRevenue)}
+
+Final Profit:
+${Math.round(cityRevenue - transportCost)}
 `;
 }
 
+export function transportToCity(cropId, quantity, distance, transportType) {
+    return transportGoods(cropId, quantity, distance, transportType);
+}
+
 /************************************************************
- * STEP 4 — VALUE ADDITION / PROCESSING
+ * STEP 4 - VALUE ADDITION / PROCESSING
  ************************************************************/
 
 const processingRecipes = {
@@ -404,17 +459,6 @@ export function processGoods(
         return 'Storage capacity exceeded.';
     }
 
-    // Remove raw crop
-    const rawCrop =
-        getCrop(cropId);
-
-    if (!rawCrop || rawCrop.qty < quantity) {
-        return 'Failed to remove raw inventory.';
-    }
-
-    rawCrop.qty -= quantity;
-
-    // Deduct processing cost
     const capitalUpdated =
         processTransaction(
             -recipe.processingCost,
@@ -425,6 +469,16 @@ export function processGoods(
     if (!capitalUpdated) {
         return 'Processing payment failed.';
     }
+
+    // Remove raw crop
+    const rawCrop =
+        getCrop(cropId);
+
+    if (!rawCrop || rawCrop.qty < quantity) {
+        return 'Failed to remove raw inventory.';
+    }
+
+    rawCrop.qty -= quantity;
 
     // Add processed goods
     const processedItem =
@@ -445,6 +499,7 @@ export function processGoods(
             recipe.processingCost
     });
 
+    getContextualNudges();
     saveGame();
 
     return `
@@ -455,7 +510,7 @@ ${recipe.output}.
 }
 
 /************************************************************
- * OPTIONAL — SMART SELLING DECISION
+ * OPTIONAL - SMART SELLING DECISION
  ************************************************************/
 
 /**
@@ -474,6 +529,13 @@ export function getBestSellingDecision(
 
     const currentPrice =
         gameState.economy.marketPrices[cropId];
+
+    if (
+        typeof currentPrice !== 'number' ||
+        !Number.isFinite(currentPrice)
+    ) {
+        return 'Market price not found.';
+    }
 
     const expectedFuturePrice =
         currentPrice *
@@ -509,7 +571,7 @@ export function getBestSellingDecision(
 }
 
 /************************************************************
- * OPTIONAL — VALUE ADDITION CHECK
+ * OPTIONAL - VALUE ADDITION CHECK
  ************************************************************/
 
 /**
@@ -524,7 +586,7 @@ export function shouldProcessGoods(
     const recipe =
         processingRecipes[cropId];
 
-    if (!recipe) {
+    if (!recipe || !isValidQuantity(quantity)) {
         return false;
     }
 
@@ -535,6 +597,15 @@ export function shouldProcessGoods(
         gameState.economy.marketPrices[
             recipe.output
         ];
+
+    if (
+        typeof rawPrice !== 'number' ||
+        !Number.isFinite(rawPrice) ||
+        typeof processedPrice !== 'number' ||
+        !Number.isFinite(processedPrice)
+    ) {
+        return false;
+    }
 
     const rawRevenue =
         rawPrice * quantity;
@@ -561,4 +632,38 @@ export function shouldProcessGoods(
 
         finalProfit
     };
+}
+
+export function negotiateSale(cropId, quantity, askPrice, buyerType = 'fair') {
+    const negotiation = makeCounterOffer(cropId, askPrice, buyerType);
+
+    if (!negotiation.accepted) {
+        return negotiation;
+    }
+
+    const sold = sellCrop(cropId, quantity, negotiation.counterPrice, 'NEGOTIATED_SALE');
+    return {
+        ...negotiation,
+        sold
+    };
+}
+
+export function getProcessingRecipes() {
+    return {
+        ...processingRecipes,
+        ...Object.fromEntries(
+            Object.values(processedCatalog).map(product => [
+                product.input,
+                {
+                    output: product.id,
+                    processingCost: product.processingCost,
+                    conversionRatio: product.outputRatio
+                }
+            ])
+        )
+    };
+}
+
+export function getAvailableMarketOptions(cropId) {
+    return getMarketOptions(cropId);
 }
