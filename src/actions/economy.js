@@ -19,6 +19,11 @@ export function isValidQuantity(quantity) {
     return typeof quantity === 'number' && Number.isFinite(quantity) && quantity > 0;
 }
 
+// Fix 3: Helper to sync inventory from harvestedInventory after mutations
+export function syncInventory() {
+    gameState.inventory = structuredClone(gameState.harvestedInventory);
+}
+
 export function getOrCreateInventoryItem(cropId) {
     let inventoryItem = gameState.harvestedInventory.find(crop => crop.id === cropId);
 
@@ -36,7 +41,8 @@ export function getOrCreateInventoryItem(cropId) {
         gameState.harvestedInventory.push(inventoryItem);
     }
 
-    gameState.inventory = gameState.harvestedInventory;
+    // Fix 3: Sync inventory snapshot after mutation
+    syncInventory();
     return inventoryItem;
 }
 
@@ -80,7 +86,8 @@ export function buySeeds(cropId, quantity) {
     }
 
     const seedInfo = SEED_CATALOG[cropId];
-    const currentSeason = gameState.world.season;
+    // Fix 2: Use currentSeason only
+    const currentSeason = gameState.world.currentSeason;
 
     if (!seedInfo) {
         console.error(`[SYSTEM ERROR] ${cropId} not found in seed catalog`);
@@ -102,12 +109,14 @@ export function buySeeds(cropId, quantity) {
     if (!paymentSuccess) return false;
 
     const crop = cropCatalog[cropId];
+    // Fix 4: Improved planted crop structure with lifecycle fields
     const plantedCrop = {
         cropId,
-        plantedQuantity: quantity,
-        turnsGrown: 0,
-        requiredTurns: crop.growthTurns,
-        seasonPlanted: currentSeason
+        quantity,
+        plantedTurn: gameState.world.currentTurn,
+        expectedHarvestTurn: gameState.world.currentTurn + crop.growthTurns,
+        plantedSeason: currentSeason,
+        growthRemaining: crop.growthTurns
     };
 
     gameState.plantedCrops.push(plantedCrop);
@@ -156,6 +165,9 @@ export function sellCrop(cropId, quantity, priceOverride = null, saleType = 'CRO
 
     inventoryItem.qty -= quantity;
 
+    // Fix 3: Sync inventory after sale mutation
+    syncInventory();
+
     logAction('INVENTORY_UPDATE', {
         cropId,
         quantityRemoved: quantity,
@@ -173,7 +185,10 @@ export function applySpoilage(weather = gameState.world.weather) {
     gameState.harvestedInventory.forEach(crop => {
         if (crop.qty <= 0) return;
 
-        let loss = Math.floor(crop.qty * ((crop.spoilageRate || 0) * weatherModifier));
+        // Fix 7: Apply storageBonus for processed goods (lower = less spoilage)
+        const product = processedCatalog[crop.id];
+        const storageBonus = product?.storageBonus ?? 1.0;
+        let loss = Math.floor(crop.qty * ((crop.spoilageRate || 0) * weatherModifier * storageBonus));
         if (loss > crop.qty) loss = crop.qty;
         if (loss <= 0) return;
 
@@ -190,6 +205,9 @@ export function applySpoilage(weather = gameState.world.weather) {
             remainingQuantity: crop.qty
         });
     });
+
+    // Fix 3: Sync inventory after spoilage mutations
+    syncInventory();
 }
 
 export function adjustReputation(delta) {

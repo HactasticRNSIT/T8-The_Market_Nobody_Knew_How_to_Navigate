@@ -26,7 +26,7 @@ export function logAction(actionType, data = {}) {
 
 export function getEndTurnAnalysis() {
     const recentLogs = gameState.telemetry.slice(-10);
-    const saleLogs = recentLogs.filter(log => log.type === 'CROP_SALE' || log.type === 'MARKET_SALE');
+    const saleLogs = recentLogs.filter(log => log.type === 'CROP_SALE' || log.type === 'MARKET_SALE' || log.type === 'CITY_MARKET_REVENUE');
     const expenseLogs = recentLogs.filter(log => log.type === 'TRANSACTION' && log.data.amount < 0);
 
     return {

@@ -13,7 +13,7 @@
  * GitHub-ready version
  ************************************************************/
 
-import { gameState, processedCatalog } from '../state.js';
+import { gameState, cropCatalog, processedCatalog } from '../state.js';
 import { saveGame } from '../utils/storage.js';
 import { logAction } from '../utils/telemetry.js';
 import {
@@ -56,6 +56,18 @@ const GAME_CONFIG = {
         }
     }
 };
+
+const processingRecipes = Object.fromEntries(
+    Object.values(processedCatalog).map(product => [
+        product.input,
+        {
+            output: product.id,
+            processingCost: product.processingCost,
+            conversionRatio: product.outputRatio,
+            processingMultiplier: product.basePrice / (cropCatalog[product.input]?.basePrice || product.basePrice)
+        }
+    ])
+);
 
 /************************************************************
  * HELPER FUNCTIONS
@@ -296,11 +308,15 @@ export function transportGoods(
     }
 
     // Transport cost scales with quantity
+    const cropMeta =
+        cropCatalog[cropId] || {};
+
     const transportCost =
         distance *
         vehicle.costPerKm *
         (quantity / 10) *
-        gameState.economy.transportCostMultiplier;
+        gameState.economy.transportCostMultiplier *
+        (cropMeta.transportSensitivity || 1);
 
     const capitalUpdated =
         processTransaction(
@@ -400,20 +416,6 @@ export function transportToCity(cropId, quantity, distance, transportType) {
 /************************************************************
  * STEP 4 - VALUE ADDITION / PROCESSING
  ************************************************************/
-
-const processingRecipes = {
-
-    tomato: {
-
-        output: 'tomato_puree',
-
-        processingCost: 500,
-
-        conversionRatio: 0.6,
-
-        processingMultiplier: 1.8
-    }
-};
 
 /**
  * Process raw goods into value-added products

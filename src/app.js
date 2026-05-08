@@ -2,9 +2,10 @@
 // Wires the 16-bit UI to every backend module.
 // DOES NOT modify any backend logic.
 
-import { gameState } from './state.js';
+import { gameState, cropCatalog } from './state.js';
 import { loadGame, clearSave } from './utils/storage.js';
 import { nextTurn } from './engine/timeEngine.js';
+import { getLatestReport } from './engine/reportEngine.js';
 import {
     buySeeds,
     sellProduce,
@@ -30,11 +31,12 @@ const CROP_NAME = {
 const SEASON_EMOJI = { Spring: '🌱', Monsoon: '🌧️', Winter: '❄️' };
 const WEATHER_EMOJI = { Sunny: '☀️', Rainy: '🌧️', Extreme: '🌪️' };
 
-const SEED_CATALOG = {
-    tomato: { cost: 15, validSeasons: ['Spring'] },
-    rice:   { cost: 20, validSeasons: ['Monsoon'] },
-    wheat:  { cost: 10, validSeasons: ['Winter'] }
-};
+const SEED_CATALOG = Object.fromEntries(
+    Object.values(cropCatalog).map(crop => [
+        crop.id,
+        { cost: crop.seedPrice, validSeasons: crop.validSeasons }
+    ])
+);
 
 const RANDOM_EVENTS = [
     { icon: '🐛', text: 'Pest Attack! Bugs devour your fields. Pay 300G for pesticide?',
@@ -118,7 +120,7 @@ function getContextualNudges() {
             const crop = gameState.inventory.find(c => c.id === cropId);
             const planted = gameState.plantedCrops.some(plot => plot.cropId === cropId);
             if ((!crop || crop.qty === 0) && !planted) {
-                nudges.push(`${SEASON_EMOJI[season]} It's ${season}! Perfect time to buy ${CROP_NAME[cropId]} seeds (${info.cost}G/kg).`);
+                nudges.push(`${SEASON_EMOJI[season]} It's ${season}! Perfect time to buy ${cropLabel(cropId)} seeds (${info.cost}G/kg).`);
             }
         }
     }
@@ -177,11 +179,83 @@ function triggerNudgeCheck() {
     }
 }
 
+function ensureReportModal() {
+    let modal = $('modal-report');
+
+    if (modal) {
+        return modal;
+    }
+
+    modal = document.createElement('div');
+    modal.id = 'modal-report';
+    modal.className = 'modal-overlay';
+    modal.innerHTML = `
+        <div class="modal-box">
+            <div class="modal-header">
+                <span>End of Season Report</span>
+                <button class="modal-close" data-close="modal-report">x</button>
+            </div>
+            <div class="modal-body" id="report-body"></div>
+        </div>
+    `;
+    document.body.appendChild(modal);
+    modal.querySelector('.modal-close').addEventListener('click', () => closeModal('modal-report'));
+    modal.addEventListener('click', event => {
+        if (event.target === modal) {
+            closeModal('modal-report');
+        }
+    });
+
+    return modal;
+}
+
+function renderEndSeasonReport(report) {
+    if (!report) return;
+
+    const modal = ensureReportModal();
+    const body = modal.querySelector('#report-body');
+    const bestCrop = report.economic.bestSellingCrop
+        ? `${report.economic.bestSellingCrop.cropId} (${report.economic.bestSellingCrop.revenue}G)`
+        : 'No crop sales';
+
+    body.innerHTML = `
+        <div class="action-section">
+            <div class="action-section__title">Turn Summary</div>
+            <p>Turn ${report.turn} - ${report.seasonCompleted}</p>
+            <p>Weather: ${report.weather}</p>
+        </div>
+        <div class="action-section">
+            <div class="action-section__title">Economic Summary</div>
+            <p>Starting Capital: ${formatG(report.economic.startingCapital)}</p>
+            <p>Ending Capital: ${formatG(report.economic.endingCapital)}</p>
+            <p>Profit/Loss: ${formatG(report.economic.profitLoss)}</p>
+            <p>Best Crop: ${bestCrop}</p>
+            <p>Storage Losses: ${report.economic.storageLosses} kg</p>
+            <p>Transport Expenses: ${formatG(report.economic.transportExpenses)}</p>
+        </div>
+        <div class="action-section">
+            <div class="action-section__title">Gameplay Analysis</div>
+            <p>Negotiations: ${report.gameplay.successfulNegotiations}/${report.gameplay.negotiationAttempts}</p>
+            <p>Market Decisions: ${report.gameplay.marketDecisions}</p>
+            <p>SHG/Cooperative Uses: ${report.gameplay.shgUsage}</p>
+            <p>Risk Events Faced: ${report.gameplay.eventsFaced}</p>
+        </div>
+        <div class="action-section">
+            <div class="action-section__title">Learning Insights</div>
+            ${report.insights.map(insight => `<p>${insight}</p>`).join('')}
+            <p>Sustainability Score: ${report.sustainabilityScore}/100</p>
+        </div>
+    `;
+
+    openModal('modal-report');
+}
+
 // ═══════════════════════════════════════════
 // UI RENDERING
 // ═══════════════════════════════════════════
 
 function formatG(n) { return n.toLocaleString('en-IN') + ' G'; }
+function cropLabel(id) { return cropCatalog[id]?.name || CROP_NAME[id] || id; }
 
 function updateHUD() {
     const w = gameState.world;
@@ -213,7 +287,7 @@ function renderShop() {
             <div class="shop-item__info">
                 <span class="shop-item__emoji">${emoji}</span>
                 <div>
-                    <div class="shop-item__name">${CROP_NAME[id] || id}</div>
+                    <div class="shop-item__name">${cropLabel(id)}</div>
                     <div class="shop-item__cost">${info.cost}G / kg ${avail ? '' : '(Not in season)'}</div>
                 </div>
             </div>
@@ -247,7 +321,7 @@ function renderInventory() {
             html += `<div class="inv-item">
                 <div class="inv-item__info">
                     <span class="inv-item__emoji">${emoji}</span>
-                    <span class="inv-item__name">${CROP_NAME[item.id] || item.name || item.id}</span>
+                    <span class="inv-item__name">${cropLabel(item.id) || item.name || item.id}</span>
                 </div>
                 <span style="font-family:var(--font-pixel);font-size:0.55rem;">${item.qty} kg</span>
             </div>`;
@@ -272,7 +346,7 @@ function renderMarket() {
         html += `<div class="market-row">
             <div class="market-row__info">
                 <span class="market-row__emoji">${emoji}</span>
-                <span class="market-row__name">${CROP_NAME[id] || id}</span>
+                <span class="market-row__name">${cropLabel(id)}</span>
             </div>
             <span class="market-row__price">${price} G/kg</span>
         </div>`;
@@ -282,7 +356,7 @@ function renderMarket() {
     // Populate sell/transport dropdowns
     const stockOpts = gameState.inventory
         .filter(c => c.qty > 0)
-        .map(c => `<option value="${c.id}">${CROP_EMOJI[c.id] || '📦'} ${CROP_NAME[c.id] || c.id} (${c.qty}kg)</option>`)
+        .map(c => `<option value="${c.id}">${CROP_EMOJI[c.id] || '📦'} ${cropLabel(c.id)} (${c.qty}kg)</option>`)
         .join('');
     const emptyOpt = '<option value="">No stock</option>';
     DOM.sellSelect.innerHTML = stockOpts || emptyOpt;
@@ -297,7 +371,7 @@ function handleBuy(cropId, qty) {
     if (!cropId || isNaN(qty) || qty <= 0) { showNudge('⚠️ Enter a valid quantity!'); return; }
     const result = buySeeds(cropId, qty);
     if (typeof result === 'string' && result.toLowerCase().includes('successfully')) {
-        showNudge(`✅ Planted ${qty}kg of ${CROP_NAME[cropId]}!`);
+        showNudge(`✅ Planted ${qty}kg of ${cropLabel(cropId)}!`);
     } else {
         const msg = typeof result === 'string' ? result : 'Purchase failed — check season, funds, or storage.';
         showNudge(`❌ ${msg}`);
@@ -312,7 +386,7 @@ function handleSell() {
     const result = sellProduce(cropId, qty);
     if (typeof result === 'string' && result.toLowerCase().includes('successfully')) {
         const price = gameState.economy.marketPrices[cropId] || 0;
-        showNudge(`✅ Sold ${qty}kg ${CROP_NAME[cropId]} for ${price * qty}G!`);
+        showNudge(`✅ Sold ${qty}kg ${cropLabel(cropId)} for ${price * qty}G!`);
     } else {
         showNudge(`❌ ${typeof result === 'string' ? result : 'Sale failed.'}`);
     }
@@ -343,7 +417,7 @@ function handleTransport() {
     }
     const result = transportGoods(cropId, qty, dist, mode);
     if (typeof result === 'string' && result.toLowerCase().includes('successful')) {
-        showNudge(`✅ Shipped ${qty}kg ${CROP_NAME[cropId]} via ${mode.replace('_', ' ')}!`);
+        showNudge(`✅ Shipped ${qty}kg ${cropLabel(cropId)} via ${mode.replace('_', ' ')}!`);
     } else {
         showNudge(`❌ ${typeof result === 'string' ? result : 'Transport failed.'}`);
     }
@@ -428,6 +502,9 @@ function handleNextTurn() {
     }
 
     updateAll();
+    if (prevPhase === 'MARKET' && newTurn > prevTurn) {
+        renderEndSeasonReport(getLatestReport());
+    }
     triggerRandomEvent();
 
     // Delayed nudge check

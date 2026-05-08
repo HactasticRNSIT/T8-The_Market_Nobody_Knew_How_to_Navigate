@@ -4,7 +4,8 @@ import { gameState, cropCatalog } from '../state.js';
 import {
     getOrCreateInventoryItem,
     isValidQuantity,
-    buySeeds as buyAndPlantSeeds
+    buySeeds as buyAndPlantSeeds,
+    syncInventory
 } from '../actions/economy.js';
 import { logAction } from '../utils/telemetry.js';
 
@@ -16,9 +17,10 @@ export function plantCrop(cropId, quantity) {
     return buyAndPlantSeeds(cropId, quantity);
 }
 
+// Fix 4: Decrement growthRemaining instead of incrementing turnsGrown
 export function progressCropGrowth() {
     gameState.plantedCrops.forEach(plot => {
-        plot.turnsGrown += 1;
+        plot.growthRemaining = Math.max(0, plot.growthRemaining - 1);
     });
 
     logAction('CROP_GROWTH', {
@@ -38,9 +40,10 @@ function getWeatherYieldModifier() {
     return eventModifier;
 }
 
+// Fix 4: Use growthRemaining <= 0 for readiness, plot.quantity for yield
 export function harvestReadyCrops() {
-    const ready = gameState.plantedCrops.filter(plot => plot.turnsGrown >= plot.requiredTurns);
-    const remaining = gameState.plantedCrops.filter(plot => plot.turnsGrown < plot.requiredTurns);
+    const ready = gameState.plantedCrops.filter(plot => plot.growthRemaining <= 0);
+    const remaining = gameState.plantedCrops.filter(plot => plot.growthRemaining > 0);
     const harvests = [];
 
     ready.forEach(plot => {
@@ -49,14 +52,14 @@ export function harvestReadyCrops() {
 
         const yieldQty = Math.max(
             1,
-            Math.floor(plot.plantedQuantity * crop.yieldMultiplier * getWeatherYieldModifier())
+            Math.floor(plot.quantity * crop.yieldMultiplier * getWeatherYieldModifier())
         );
         const inventoryItem = getOrCreateInventoryItem(plot.cropId);
         inventoryItem.qty += yieldQty;
 
         harvests.push({
             cropId: plot.cropId,
-            plantedQuantity: plot.plantedQuantity,
+            plantedQuantity: plot.quantity,
             harvestedQuantity: yieldQty
         });
     });
@@ -67,6 +70,8 @@ export function harvestReadyCrops() {
     gameState.farm.lastHarvest = harvests;
 
     if (harvests.length > 0) {
+        // Fix 3: Sync inventory after harvest mutations
+        syncInventory();
         logAction('HARVEST', { harvests });
     }
 
@@ -75,6 +80,7 @@ export function harvestReadyCrops() {
     return harvests;
 }
 
+// Fix 4: Use growthRemaining for readiness check
 export function getReadyHarvests() {
-    return gameState.plantedCrops.filter(plot => plot.turnsGrown >= plot.requiredTurns);
+    return gameState.plantedCrops.filter(plot => plot.growthRemaining <= 0);
 }

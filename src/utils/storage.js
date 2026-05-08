@@ -51,6 +51,7 @@ function ensureRuntimeShape() {
     gameState.inventory = gameState.harvestedInventory;
     gameState.farm.activeCrops = gameState.plantedCrops;
     gameState.farm.lastHarvest = Array.isArray(gameState.farm.lastHarvest) ? gameState.farm.lastHarvest : [];
+    gameState.reports = Array.isArray(gameState.reports) ? gameState.reports : [];
 
     gameState.world.phaseIndex = Number.isInteger(gameState.world.phaseIndex) ? gameState.world.phaseIndex : 0;
     gameState.world.currentPhase = (gameState.world.currentPhase || 'SOWING').toUpperCase();
@@ -59,6 +60,10 @@ function ensureRuntimeShape() {
         gameState.world.currentSeason = 'Spring';
     }
     gameState.world.season = gameState.world.currentSeason;
+    gameState.world.turnStartCapital = Number.isFinite(gameState.world.turnStartCapital)
+        ? gameState.world.turnStartCapital
+        : gameState.economy.capital;
+    gameState.world.lastReport = gameState.world.lastReport || null;
     gameState.world.lastNudges = Array.isArray(gameState.world.lastNudges) ? gameState.world.lastNudges : [];
     gameState.world.pendingEvent = gameState.world.pendingEvent || null;
     gameState.world.lastEvent = gameState.world.lastEvent || null;
@@ -104,6 +109,9 @@ export function loadGame() {
 
             gameState.telemetry.length = 0;
             (parsedData.telemetry || []).forEach(log => gameState.telemetry.push(log));
+
+            gameState.reports.length = 0;
+            (parsedData.reports || []).forEach(report => gameState.reports.push(report));
 
             ensureRuntimeShape();
             console.log('[STORAGE] Game loaded successfully.', gameState);

@@ -15,6 +15,7 @@ const ASSETS = [
   '../src/engine/marketEngine.js',
   '../src/engine/negotiationEngine.js',
   '../src/engine/nudgeEngine.js',
+  '../src/engine/reportEngine.js',
   '../src/engine/timeEngine.js',
   '../src/utils/storage.js',
   '../src/utils/telemetry.js'

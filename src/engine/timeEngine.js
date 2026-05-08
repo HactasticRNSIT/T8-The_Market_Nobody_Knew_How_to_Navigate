@@ -6,6 +6,7 @@ import { applySpoilage } from '../actions/economy.js';
 import { progressCropGrowth, harvestReadyCrops } from './cropEngine.js';
 import { generateSeasonalEvent } from './eventEngine.js';
 import { getContextualNudges } from './nudgeEngine.js';
+import { generateEndOfSeasonReport } from './reportEngine.js';
 import { getEndTurnAnalysis, logAction } from '../utils/telemetry.js';
 import { saveGame } from '../utils/storage.js';
 
@@ -15,10 +16,7 @@ function debugLifecycle(label) {
     );
 }
 
-function syncSeasonAliases() {
-    gameState.world.currentSeason = gameState.world.currentSeason || gameState.world.season || SEASONS[0];
-    gameState.world.season = gameState.world.currentSeason;
-}
+// Fix 2: Removed syncSeasonAliases() — only currentSeason exists now
 
 function setPhase(phase) {
     gameState.world.currentPhase = phase;
@@ -35,13 +33,11 @@ function setPhase(phase) {
 }
 
 function advanceSeason() {
-    syncSeasonAliases();
-
     const currentIdx = SEASONS.indexOf(gameState.world.currentSeason);
     const nextIdx = currentIdx === -1 ? 0 : (currentIdx + 1) % SEASONS.length;
 
+    // Fix 2: Only update currentSeason — no duplicate 'season' field
     gameState.world.currentSeason = SEASONS[nextIdx];
-    gameState.world.season = gameState.world.currentSeason;
     gameState.world.turnsInCurrentState = 0;
     gameState.economy.transportCostMultiplier = 1;
 
@@ -80,9 +76,32 @@ function generateWeather() {
     debugLifecycle(`Weather -> ${newWeather}`);
 }
 
+// Fix 6: Generate forecast for demand forecasting education
+function generateForecast() {
+    const weatherOptions = ['Sunny', 'Rainy', 'Extreme'];
+    const trendMessages = [
+        'Rice prices rising in city markets',
+        'Wheat demand expected to increase',
+        'Tomato surplus may lower prices',
+        'Cotton export demand strengthening',
+        'Sugarcane prices stable this season',
+        'Processed goods commanding premium margins',
+        'SHG cooperatives offering better rates',
+        'Middlemen reducing buy prices this week'
+    ];
+
+    gameState.world.forecast = {
+        nextWeather: weatherOptions[Math.floor(Math.random() * weatherOptions.length)],
+        marketTrend: trendMessages[Math.floor(Math.random() * trendMessages.length)]
+    };
+
+    logAction('FORECAST_GENERATED', gameState.world.forecast);
+    debugLifecycle(`Forecast -> ${gameState.world.forecast.nextWeather}, ${gameState.world.forecast.marketTrend}`);
+}
+
 function refreshEndOfActionState() {
-    syncSeasonAliases();
     updateMarketPrices();
+    generateForecast();
     gameState.world.lastNudges = getContextualNudges();
     gameState.world.lastTurnAnalysis = getEndTurnAnalysis();
     saveGame();
@@ -91,7 +110,6 @@ function refreshEndOfActionState() {
 }
 
 export function runGrowingPhase() {
-    syncSeasonAliases();
     setPhase('GROWING');
     generateWeather();
     generateSeasonalEvent();
@@ -100,7 +118,6 @@ export function runGrowingPhase() {
 }
 
 export function runHarvestPhase() {
-    syncSeasonAliases();
     setPhase('HARVEST');
     progressCropGrowth();
     harvestReadyCrops();
@@ -109,9 +126,9 @@ export function runHarvestPhase() {
 }
 
 export function completeMarketPhase() {
-    syncSeasonAliases();
     setPhase('MARKET');
     applySpoilage(gameState.world.weather);
+    const report = generateEndOfSeasonReport();
 
     gameState.world.currentTurn += 1;
     gameState.world.turnsInCurrentState += 1;
@@ -124,16 +141,19 @@ export function completeMarketPhase() {
     debugLifecycle('Turn incremented');
     advanceSeason();
     setPhase('SOWING');
+    gameState.world.turnStartCapital = gameState.economy.capital;
 
-    return refreshEndOfActionState();
+    refreshEndOfActionState();
+    gameState.world.lastReport = report;
+    return gameState;
 }
 
 export function endMarketAndStartNextSeason() {
     return completeMarketPhase();
 }
 
+// Fix 5: Multi-turn growth — SOWING starts growth, GROWING loops until crops ready
 export function nextTurn() {
-    syncSeasonAliases();
     debugLifecycle('Progress requested');
 
     const phase = gameState.world.currentPhase;
@@ -146,13 +166,18 @@ export function nextTurn() {
             return gameState;
         }
 
-        runGrowingPhase();
-        return runHarvestPhase();
+        // Start first growth phase — don't auto-chain to harvest
+        return runGrowingPhase();
     }
 
     if (phase === 'GROWING') {
         runGrowingPhase();
-        return runHarvestPhase();
+        // Fix 5: Only transition to harvest when at least one crop is ready
+        const readyCrops = gameState.plantedCrops.filter(p => p.growthRemaining <= 0);
+        if (readyCrops.length > 0) {
+            return runHarvestPhase();
+        }
+        return refreshEndOfActionState();
     }
 
     if (phase === 'HARVEST') {
