@@ -1,7 +1,14 @@
 // src/actions/economy.js
 
 import { gameState } from '../state.js';
-import { logAction } from '../utils/telemetry.js';
+
+function logAction(actionType, data) {
+    gameState.telemetry.push({
+        actionType,
+        data,
+        timestamp: Date.now()
+    });
+}
 
 // ==========================================
 // 1. GAME CONSTANTS
@@ -20,7 +27,7 @@ const SEED_CATALOG = {
 /**
  * Safely finds or creates an inventory item.
  */
-function getOrCreateInventoryItem(cropId) {
+export function getOrCreateInventoryItem(cropId) {
     let inventoryItem = gameState.inventory.find(c => c.id === cropId);
 
     if (!inventoryItem) {
@@ -38,14 +45,14 @@ function getOrCreateInventoryItem(cropId) {
 /**
  * Validates that a quantity is a positive number.
  */
-function isValidQuantity(quantity) {
-    return typeof quantity === 'number' && !isNaN(quantity) && quantity > 0;
+export function isValidQuantity(quantity) {
+    return typeof quantity === 'number' && Number.isFinite(quantity) && quantity > 0;
 }
 
 /**
  * Calculates the total kg currently stored in the inventory.
  */
-function getCurrentStorageLoad() {
+export function getCurrentStorageLoad() {
     return gameState.inventory.reduce((total, item) => total + item.qty, 0);
 }
 
@@ -61,7 +68,7 @@ function getCurrentStorageLoad() {
  * @returns {boolean}
  */
 export function processTransaction(amount, type, reason) {
-    if (typeof amount !== 'number' || isNaN(amount)) {
+    if (typeof amount !== 'number' || !Number.isFinite(amount)) {
         console.error('[ECONOMY ERROR] Invalid transaction amount');
         return false;
     }
@@ -162,7 +169,7 @@ export function sellCrop(cropId, quantity) {
 
     const currentPrice = gameState.economy.marketPrices[cropId];
 
-    if (currentPrice === undefined || currentPrice === null || isNaN(currentPrice)) {
+    if (typeof currentPrice !== 'number' || !Number.isFinite(currentPrice)) {
         console.error(`[MARKET ERROR] Invalid market price for ${cropId}`);
         return false;
     }

@@ -4,11 +4,13 @@ export const gameState = {
     economy: {
         capital: 5000,
         loan: 0,
+        maxStorage: 1000,
         marketPrices: {
             cabbage: 30,  // Spring
             tomato: 20,   // Summer
             pumpkin: 60,  // Autumn
-            wheat: 40     // Autumn/Winter
+            wheat: 40,    // Autumn/Winter
+            tomato_puree: 80
         }
     },
 

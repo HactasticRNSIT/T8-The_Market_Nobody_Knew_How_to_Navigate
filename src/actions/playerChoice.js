@@ -14,11 +14,15 @@
  ************************************************************/
 
 import { gameState } from '../state.js';
+import { saveGame } from '../utils/storage.js';
 import {
-    updateCapital,
-    updateInventory,
-    saveGame
-} from '../economy/economyManager.js';
+    buySeeds as economyBuySeeds,
+    sellCrop,
+    processTransaction,
+    isValidQuantity,
+    getOrCreateInventoryItem,
+    getCurrentStorageLoad
+} from './economy.js';
 
 /************************************************************
  * CONFIG
@@ -109,6 +113,17 @@ export function canPerform(
     quantity = 0
 ) {
 
+    if (
+        quantity !== 0 &&
+        !isValidQuantity(quantity)
+    ) {
+
+        return {
+            success: false,
+            message: 'Invalid quantity.'
+        };
+    }
+
     // Capital check
     if (cost > gameState.economy.capital) {
 
@@ -151,60 +166,26 @@ export function buySeeds(
     pricePerKg
 ) {
 
-    const totalCost =
-        quantity * pricePerKg;
-
-    const validation = canPerform(
-        'BUY_SEEDS',
-        totalCost
-    );
-
-    if (!validation.success) {
-        return validation.message;
-    }
-
-    // Storage capacity check
-    if (
-        getTotalInventory() + quantity >
-        GAME_CONFIG.STORAGE_CAPACITY
-    ) {
-
-        return 'Storage capacity exceeded.';
-    }
-
-    // Update capital
-    const capitalUpdated =
-        updateCapital(
-            -totalCost,
-            `Bought ${quantity}kg of ${cropId}`
-        );
-
-    if (!capitalUpdated) {
-        return 'Capital update failed.';
-    }
-
-    // Update inventory
-    const inventoryUpdated =
-        updateInventory(
+    const purchaseSuccessful =
+        economyBuySeeds(
             cropId,
             quantity
         );
 
-    if (!inventoryUpdated) {
-        return 'Inventory update failed.';
+    if (!purchaseSuccessful) {
+        return 'Purchase failed.';
     }
 
     logAction('BUY_SEEDS', {
         cropId,
-        quantity,
-        totalCost
+        quantity
     });
 
     saveGame();
 
     return `
 Purchased ${quantity}kg of ${cropId}
-for ₹${totalCost}.
+successfully.
 `;
 }
 
@@ -231,51 +212,26 @@ export function sellProduce(
         return validation.message;
     }
 
-    // Get market price
-    const marketPrice =
-        gameState.economy.marketPrices[cropId];
-
-    if (!marketPrice) {
-        return 'Market price not found.';
-    }
-
-    const totalRevenue =
-        quantity * marketPrice;
-
-    // Remove inventory
-    const inventoryUpdated =
-        updateInventory(
+    const saleSuccessful =
+        sellCrop(
             cropId,
-            -quantity
+            quantity
         );
 
-    if (!inventoryUpdated) {
-        return 'Inventory update failed.';
-    }
-
-    // Add money
-    const capitalUpdated =
-        updateCapital(
-            totalRevenue,
-            `Sold ${quantity}kg of ${cropId}`
-        );
-
-    if (!capitalUpdated) {
-        return 'Capital update failed.';
+    if (!saleSuccessful) {
+        return 'Sale failed.';
     }
 
     logAction('SELL_PRODUCE', {
         cropId,
-        quantity,
-        marketPrice,
-        totalRevenue
+        quantity
     });
 
     saveGame();
 
     return `
 Sold ${quantity}kg of ${cropId}
-for ₹${totalRevenue}.
+successfully.
 `;
 }
 
@@ -336,20 +292,20 @@ export function transportGoods(
         );
 
     // Remove spoiled amount only
-    const inventoryUpdated =
-        updateInventory(
-            cropId,
-            -spoilageLoss
-        );
+    const crop =
+        getCrop(cropId);
 
-    if (!inventoryUpdated) {
+    if (!crop || crop.qty < spoilageLoss) {
         return 'Transport inventory update failed.';
     }
 
+    crop.qty -= spoilageLoss;
+
     // Deduct transport cost
     const capitalUpdated =
-        updateCapital(
+        processTransaction(
             -transportCost,
+            'TRANSPORT_PAYMENT',
             `Transported ${quantity}kg of ${cropId}`
         );
 
@@ -430,28 +386,6 @@ export function processGoods(
         return validation.message;
     }
 
-    // Remove raw crop
-    const rawRemoved =
-        updateInventory(
-            cropId,
-            -quantity
-        );
-
-    if (!rawRemoved) {
-        return 'Failed to remove raw inventory.';
-    }
-
-    // Deduct processing cost
-    const capitalUpdated =
-        updateCapital(
-            -recipe.processingCost,
-            `Processed ${cropId}`
-        );
-
-    if (!capitalUpdated) {
-        return 'Processing payment failed.';
-    }
-
     // Calculate processed output
     const processedQuantity =
         Math.floor(
@@ -459,16 +393,48 @@ export function processGoods(
             recipe.conversionRatio
         );
 
-    // Add processed goods
-    const processedAdded =
-        updateInventory(
-            recipe.output,
-            processedQuantity
+    // Storage capacity check
+    if (
+        getCurrentStorageLoad() -
+        quantity +
+        processedQuantity >
+        gameState.economy.maxStorage
+    ) {
+
+        return 'Storage capacity exceeded.';
+    }
+
+    // Remove raw crop
+    const rawCrop =
+        getCrop(cropId);
+
+    if (!rawCrop || rawCrop.qty < quantity) {
+        return 'Failed to remove raw inventory.';
+    }
+
+    rawCrop.qty -= quantity;
+
+    // Deduct processing cost
+    const capitalUpdated =
+        processTransaction(
+            -recipe.processingCost,
+            'PROCESSING_PAYMENT',
+            `Processed ${cropId}`
         );
 
-    if (!processedAdded) {
+    if (!capitalUpdated) {
+        return 'Processing payment failed.';
+    }
+
+    // Add processed goods
+    const processedItem =
+        getOrCreateInventoryItem(recipe.output);
+
+    if (!processedItem) {
         return 'Failed to add processed goods.';
     }
+
+    processedItem.qty += processedQuantity;
 
     logAction('PROCESS_GOODS', {
         input: cropId,
